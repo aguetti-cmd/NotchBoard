@@ -9,8 +9,15 @@ final class NotchLayout {
     var hasNotch = false
     /// World clock row height. The panel grows by this plus the 10 pt gap above it,
     /// so the cards keep their original size.
-    static let worldClockHeight: CGFloat = 30
-    static let expandedSize = CGSize(width: 780, height: 250 + worldClockHeight + 10)
+    static let worldClockHeight: CGFloat = 32
+    /// The open panel itself.
+    static let expandedSize = CGSize(width: 780, height: 334)
+    /// Transparent room around the open panel, so its shadow is not cut off
+    /// at the window edge. Clicks there pass through to whatever is below.
+    static let shadowSide: CGFloat = 44
+    static let shadowBottom: CGFloat = 56
+    static let windowSize = CGSize(width: expandedSize.width + 2 * shadowSide,
+                                   height: expandedSize.height + shadowBottom)
     /// Extra width each side of the notch while music plays.
     static let wingWidth: CGFloat = 46
 }
@@ -24,11 +31,12 @@ final class NotchController {
     private var monitors: [Any] = []
     private var collapseTask: Task<Void, Never>?
     private var expandTask: Task<Void, Never>?
+    private var pollTask: Task<Void, Never>?
     private var screenFrame: CGRect = .zero
 
     init(model: AppModel) {
         self.model = model
-        let size = NotchLayout.expandedSize
+        let size = NotchLayout.windowSize
         panel = NotchPanel(contentRect: CGRect(origin: .zero, size: size))
         let root = NotchRootView(model: model, layout: layout)
         let host = FirstMouseHostingView(rootView: root)
@@ -76,7 +84,7 @@ final class NotchController {
         layout.hasNotch = geometry.hasNotch
         screenFrame = screen.frame
 
-        let size = NotchLayout.expandedSize
+        let size = NotchLayout.windowSize
         let origin = CGPoint(x: geometry.notch.midX - size.width / 2, y: screen.frame.maxY - size.height)
         panel.setFrame(CGRect(origin: origin, size: size), display: true)
         if ProcessInfo.processInfo.environment["NOTCHBOARD_DEBUG"] != nil {
@@ -103,19 +111,29 @@ final class NotchController {
 
     /// The visible collapsed shape, padded a little so it is easy to hit.
     private var hotZone: CGRect {
-        let wings = model.music.isPlaying ? NotchLayout.wingWidth * 2 : 0
+        let wings = model.showsWings ? NotchLayout.wingWidth * 2 : 0
         let width = layout.notchSize.width + wings + 16
         let height = layout.notchSize.height + 4
         return CGRect(x: panel.frame.midX - width / 2, y: screenFrame.maxY - height, width: width, height: height + 2)
     }
 
+    /// The open panel on screen. The window is larger: it also holds the shadow.
+    private var shapeRect: CGRect {
+        let size = NotchLayout.expandedSize
+        return CGRect(x: panel.frame.midX - size.width / 2, y: screenFrame.maxY - size.height,
+                      width: size.width, height: size.height)
+    }
+
     private var expandedZone: CGRect {
-        panel.frame.insetBy(dx: -12, dy: -12)
+        shapeRect.insetBy(dx: -12, dy: -12)
     }
 
     private func mouseMoved() {
         let point = NSEvent.mouseLocation
         if model.isExpanded {
+            // Only the panel takes clicks; the shadow margin lets them through.
+            let overPanel = shapeRect.insetBy(dx: -1, dy: -1).contains(point)
+            if panel.ignoresMouseEvents == overPanel { panel.ignoresMouseEvents = !overPanel }
             if expandedZone.contains(point) {
                 collapseTask?.cancel()
                 collapseTask = nil
@@ -147,11 +165,22 @@ final class NotchController {
         guard !model.isExpanded else { return }
         model.isExpanded = true
         panel.ignoresMouseEvents = false
+        // Mouse-moved events stop reaching the monitors in some cases (pointer
+        // over the shadow margin, app inactive), so the open panel also checks
+        // the pointer itself. Cheap, and only while open.
+        pollTask?.cancel()
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(120))
+                guard !Task.isCancelled else { return }
+                self?.mouseMoved()
+            }
+        }
         Task { await model.music.refresh() }
         model.agenda.refresh()
     }
 
-    var panelFrame: CGRect { panel.frame }
+    var panelFrame: CGRect { shapeRect }
     var screen: NSScreen? { panel.screen ?? Self.targetScreen() }
 
     func beginPreview() {
@@ -169,6 +198,8 @@ final class NotchController {
         guard !model.isPinned, !model.isPreviewing else { return }
         model.isExpanded = false
         panel.ignoresMouseEvents = true
+        pollTask?.cancel()
+        pollTask = nil
     }
 
     func collapseIfMouseOutside() {
@@ -184,6 +215,9 @@ final class NotchPanel: NSPanel {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = false
+        // SwiftUI content is forced dark; the window's own appearance has to
+        // agree, or system glass picks its look from the light system setting.
+        appearance = NSAppearance(named: .darkAqua)
         isFloatingPanel = true
         hidesOnDeactivate = false
         becomesKeyOnlyIfNeeded = true

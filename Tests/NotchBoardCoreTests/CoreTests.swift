@@ -216,3 +216,119 @@ import Testing
         #expect(r[0].isHome)
     }
 }
+
+@Suite struct HourlyWeatherTests {
+    @Test func keepsOnlyHoursAfterTheCurrentOne() throws {
+        let json = """
+        {"current":{"time":"2026-12-07T11:15","temperature_2m":32.4,"apparent_temperature":37.5,"relative_humidity_2m":54,"weather_code":51,"is_day":1},
+         "hourly":{"time":["2026-12-07T11:00","2026-12-07T12:00","2026-12-07T13:00","2026-12-08T00:00"],
+                   "temperature_2m":[32.3,32.8,null,27.1],"weather_code":[51,53,80,0],
+                   "precipitation_probability":[25,51,67,null],"is_day":[1,1,1,0]}}
+        """
+        let w = try OpenMeteo.decodeForecast(Data(json.utf8))
+        // 11:00 is the current hour; 13:00 has no temperature.
+        #expect(w.hourly.map(\.hour) == [12, 0])
+        #expect(w.hourly[0].temperature == 32.8 && w.hourly[0].code == 53 && w.hourly[0].precipitationChance == 51)
+        #expect(w.hourly[1].isDay == false && w.hourly[1].precipitationChance == nil)
+    }
+
+    @Test func noHourlyBlockGivesNoHours() throws {
+        let json = """
+        {"current":{"temperature_2m":20,"apparent_temperature":19,"relative_humidity_2m":50,"weather_code":0,"is_day":0}}
+        """
+        #expect(try OpenMeteo.decodeForecast(Data(json.utf8)).hourly.isEmpty)
+    }
+
+    @Test func forecastURLAsksForHours() {
+        let url = OpenMeteo.forecastURL(for: .bangkok).absoluteString
+        #expect(url.contains("hourly=temperature_2m") && url.contains("forecast_hours=7"))
+    }
+}
+
+@Suite struct RelativeTimeTests {
+    @Test func compact() {
+        #expect(RelativeTime.compact(-30) == "now")
+        #expect(RelativeTime.compact(59) == "now")
+        #expect(RelativeTime.compact(60) == "1m")
+        #expect(RelativeTime.compact(42 * 60 + 50) == "42m")
+        #expect(RelativeTime.compact(3600) == "1h")
+        #expect(RelativeTime.compact(80 * 60) == "1h 20m")
+        #expect(RelativeTime.compact(3 * 3600 + 40 * 60) == "3h")
+    }
+
+    @Test func until() {
+        #expect(RelativeTime.until(10) == "now")
+        #expect(RelativeTime.until(9 * 60) == "in 9m")
+    }
+}
+
+@Suite struct AgendaHighlightTests {
+    struct Item: Equatable { let name: String; let start: Date; let end: Date; var allDay = false }
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    func pick(_ items: [Item]) -> String? {
+        AgendaHighlight.imminent(items, now: now, start: { $0.start }, end: { $0.end }, isAllDay: { $0.allDay })?.name
+    }
+
+    func item(_ name: String, in minutes: Double, length: Double = 30, allDay: Bool = false) -> Item {
+        let start = now.addingTimeInterval(minutes * 60)
+        return Item(name: name, start: start, end: start.addingTimeInterval(length * 60), allDay: allDay)
+    }
+
+    @Test func picksTheSoonestWithinFifteenMinutes() {
+        #expect(pick([item("later", in: 40), item("soon", in: 12), item("sooner", in: 4)]) == "sooner")
+        #expect(pick([item("later", in: 16)]) == nil)
+    }
+
+    @Test func justStartedCountsUntilTheGraceRunsOut() {
+        #expect(pick([item("started", in: -3)]) == "started")
+        #expect(pick([item("well under way", in: -6)]) == nil)
+        // Started within the grace but already over.
+        #expect(pick([item("blip", in: -4, length: 2)]) == nil)
+    }
+
+    @Test func allDayEventsAreIgnored() {
+        #expect(pick([item("holiday", in: 5, allDay: true)]) == nil)
+    }
+}
+
+@Suite struct SeekTests {
+    @Test func seekScriptUsesAPointAndClamps() {
+        #expect(MusicScript.seek(to: 97.25).hasSuffix("set player position to 97.2")
+                || MusicScript.seek(to: 97.25).hasSuffix("set player position to 97.3"))
+        #expect(MusicScript.seek(to: -5).hasSuffix("set player position to 0.0"))
+        #expect(MusicScript.seek(to: .nan).hasSuffix("set player position to 0.0"))
+    }
+}
+
+@Suite struct PanelMaterialMigrationTests {
+    func map(_ enabled: Bool?, _ style: String?, _ amount: Double?) -> String {
+        PanelMaterialMigration.map(enabled: enabled, style: style, amount: amount)
+    }
+
+    @Test func freshInstallGetsSmoke() {
+        #expect(map(nil, nil, nil) == "smoke")
+    }
+
+    @Test func glassOffOrNearlySolidGetsBlack() {
+        #expect(map(false, "clear", 1.0) == "black")
+        #expect(map(true, "regular", 0) == "black")
+        #expect(map(true, "clear", 0.1) == "black")
+    }
+
+    @Test func clearOrStrongRegularGetsGlass() {
+        #expect(map(true, "clear", 1.0) == "glass")
+        #expect(map(true, "regular", 0.75) == "glass")
+    }
+
+    @Test func middleRegularGetsSmoke() {
+        #expect(map(true, "regular", 0.4) == "smoke")
+    }
+
+    @Test func missingKeysTakeTheOldDefaults() {
+        // Only the style was ever written: on and 0.75 were the old defaults.
+        #expect(map(nil, "clear", nil) == "glass")
+        #expect(map(nil, nil, 0.4) == "smoke")
+        #expect(map(true, nil, nil) == "glass")
+    }
+}

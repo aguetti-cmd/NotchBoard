@@ -12,6 +12,16 @@ public struct NowPlaying: Sendable, Equatable {
     public let duration: Double
     public let position: Double
 
+    public init(state: PlayerState, title: String, artist: String, album: String,
+                duration: Double, position: Double) {
+        self.state = state
+        self.title = title
+        self.artist = artist
+        self.album = album
+        self.duration = duration
+        self.position = position
+    }
+
     /// Identifies the track, so artwork is only fetched when it changes.
     public var trackKey: String { "\(title)\u{1F}\(artist)\u{1F}\(album)" }
 
@@ -81,6 +91,13 @@ public enum MusicScript {
     public static let playPause = "tell application \"Music\" to playpause"
     public static let next = "tell application \"Music\" to next track"
     public static let previous = "tell application \"Music\" to previous track"
+
+    /// Jumps within the current track. AppleScript source always takes a
+    /// point as the decimal separator, whatever the system locale.
+    public static func seek(to seconds: Double) -> String {
+        let clamped = seconds.isFinite ? max(seconds, 0) : 0
+        return "tell application \"Music\" to set player position to \(String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), clamped))"
+    }
 
     public static func parseState(_ output: String) -> NowPlaying? {
         let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)

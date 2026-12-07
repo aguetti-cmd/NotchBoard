@@ -9,7 +9,20 @@ public struct WeatherSnapshot: Sendable, Equatable {
     public let high: Double?
     public let low: Double?
     public let precipitationChance: Int?
+    /// The hours after the current one, soonest first. Empty when the
+    /// service sent none.
+    public let hourly: [HourForecast]
     public let fetchedAt: Date
+}
+
+/// One coming hour at the place, in the place's own local time.
+public struct HourForecast: Sendable, Equatable {
+    /// 0 to 23.
+    public let hour: Int
+    public let temperature: Double
+    public let code: Int
+    public let isDay: Bool
+    public let precipitationChance: Int?
 }
 
 public struct Place: Sendable, Equatable, Codable {
@@ -37,7 +50,10 @@ public enum OpenMeteo {
             .init(name: "longitude", value: String(format: "%.4f", place.longitude)),
             .init(name: "current", value: "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day"),
             .init(name: "daily", value: "temperature_2m_max,temperature_2m_min,precipitation_probability_max"),
+            .init(name: "hourly", value: "temperature_2m,weather_code,precipitation_probability,is_day"),
             .init(name: "forecast_days", value: "1"),
+            // The current hour plus the six after it.
+            .init(name: "forecast_hours", value: "7"),
             .init(name: "timezone", value: "auto"),
         ]
         return c.url!
@@ -58,6 +74,7 @@ public enum OpenMeteo {
 
     private struct ForecastResponse: Decodable {
         struct Current: Decodable {
+            let time: String?
             let temperature_2m: Double
             let apparent_temperature: Double
             let relative_humidity_2m: Double
@@ -69,8 +86,38 @@ public enum OpenMeteo {
             let temperature_2m_min: [Double?]?
             let precipitation_probability_max: [Double?]?
         }
+        struct Hourly: Decodable {
+            let time: [String]
+            let temperature_2m: [Double?]?
+            let weather_code: [Int?]?
+            let precipitation_probability: [Double?]?
+            let is_day: [Int?]?
+        }
         let current: Current
         let daily: Daily?
+        let hourly: Hourly?
+    }
+
+    /// Hours strictly after the current one. Times are local ISO strings
+    /// ("2026-12-07T11:00"), so the hour prefix compares as text.
+    private static func comingHours(_ h: ForecastResponse.Hourly?, after currentTime: String?) -> [HourForecast] {
+        guard let h else { return [] }
+        let currentHour = currentTime.map { String($0.prefix(13)) }
+        var out: [HourForecast] = []
+        for (i, time) in h.time.enumerated() {
+            guard time.count >= 13, let hour = Int(time.dropFirst(11).prefix(2)) else { continue }
+            if let currentHour, String(time.prefix(13)) <= currentHour { continue }
+            func at<T>(_ list: [T?]?) -> T? { list.flatMap { i < $0.count ? $0[i] : nil } }
+            guard let temperature = at(h.temperature_2m), let code = at(h.weather_code) else { continue }
+            out.append(HourForecast(
+                hour: hour,
+                temperature: temperature,
+                code: code,
+                isDay: (at(h.is_day) ?? 1) == 1,
+                precipitationChance: at(h.precipitation_probability).map { Int($0.rounded()) }
+            ))
+        }
+        return out
     }
 
     private struct GeocodeResponse: Decodable {
@@ -94,6 +141,7 @@ public enum OpenMeteo {
             high: r.daily?.temperature_2m_max?.first ?? nil,
             low: r.daily?.temperature_2m_min?.first ?? nil,
             precipitationChance: (r.daily?.precipitation_probability_max?.first ?? nil).map { Int($0.rounded()) },
+            hourly: comingHours(r.hourly, after: r.current.time),
             fetchedAt: fetchedAt
         )
     }

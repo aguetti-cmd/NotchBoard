@@ -52,6 +52,18 @@ final class MusicService {
     /// False once the no-prompt permission check has failed to answer.
     private var precheckUsable = true
 
+    /// `--demo`: a fixed track, no Apple events.
+    private(set) var isDemo = false
+
+    func loadDemo(sparse: Bool = false) {
+        isDemo = true
+        status = .ready
+        if sparse { return }
+        nowPlaying = NowPlaying(state: .playing, title: "Night Market", artist: "Soi 38",
+                                album: "Bangkok Tapes", duration: 244, position: 97)
+        artwork = DemoData.artwork()
+    }
+
     func start() {
         observer = DistributedNotificationCenter.default().addObserver(
             forName: Notification.Name("com.apple.Music.playerInfo"), object: nil, queue: .main
@@ -75,6 +87,7 @@ final class MusicService {
     }
 
     func refresh() async {
+        guard !isDemo else { return }
         guard isMusicRunning else { clear(.notRunning); return }
         // One refresh at a time: a call that is stuck must not queue more behind it.
         guard !refreshing else { return }
@@ -193,12 +206,29 @@ final class MusicService {
 
     // MARK: Transport
 
-    func playPause() { send(MusicScript.playPause) }
+    func playPause() {
+        if isDemo, let np = nowPlaying {
+            nowPlaying = NowPlaying(state: np.state == .playing ? .paused : .playing, title: np.title,
+                                    artist: np.artist, album: np.album, duration: np.duration, position: np.position)
+            return
+        }
+        send(MusicScript.playPause)
+    }
     func next() { send(MusicScript.next) }
+
+    /// Jumps to a point in the current track, 0 to 1.
+    func seek(toFraction fraction: Double) {
+        guard let np = nowPlaying, np.duration > 0 else { return }
+        let target = np.duration * min(max(fraction, 0), 1)
+        // Move the bar at once; the next refresh confirms it.
+        nowPlaying = NowPlaying(state: np.state, title: np.title, artist: np.artist, album: np.album,
+                                duration: np.duration, position: target)
+        send(MusicScript.seek(to: target))
+    }
     func previous() { send(MusicScript.previous) }
 
     private func send(_ script: String) {
-        guard isMusicRunning else { return }
+        guard !isDemo, isMusicRunning else { return }
         Task {
             _ = await runner.run(script)
             await refresh()

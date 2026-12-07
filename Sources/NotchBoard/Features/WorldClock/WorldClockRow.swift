@@ -5,27 +5,19 @@ import NotchBoardCore
 /// their weekday when their date differs from home.
 struct WorldClockRow: View {
     let zones: [ClockZone]
-    @Environment(\.glassAmount) private var glass
 
     var body: some View {
         TimelineView(.everyMinute) { context in
             let readings = WorldClock.readings(at: context.date, zones: zones)
             HStack(spacing: 0) {
                 ForEach(Array(readings.enumerated()), id: \.offset) { index, reading in
-                    if index > 0 { Divider().frame(height: 14).overlay(Theme.tertiary.opacity(0.4)) }
                     ClockItem(reading: reading)
                         .frame(maxWidth: .infinity)
                 }
             }
             .padding(.horizontal, 6)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background {
-                let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-                ZStack {
-                    shape.fill(Color.black.opacity(0.28 * glass))
-                    shape.fill(Theme.card)
-                }
-            }
+            .surface(radius: 16)
         }
     }
 }
@@ -46,11 +38,11 @@ private struct ClockItem: View {
             if reading.dayOffset != 0 {
                 Text(reading.weekday)
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(Theme.tertiary)
+                    .foregroundStyle(Theme.secondary)
             }
             Image(systemName: reading.isNight ? "moon.fill" : "sun.max.fill")
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(Theme.tertiary)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(Theme.secondary)
         }
         .lineLimit(1)
         .help(helpText)

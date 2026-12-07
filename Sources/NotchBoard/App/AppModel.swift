@@ -16,6 +16,13 @@ final class AppModel {
     var isPinned = false
     /// Held open while Settings is on screen, so appearance changes show live.
     var isPreviewing = false
+    /// A timed event about to start, when the notch should flag it.
+    var imminentEvent: AgendaService.EventItem? {
+        preferences.showNextEvent ? agenda.imminent : nil
+    }
+    /// The closed notch grows side wings for music or an imminent event.
+    var showsWings: Bool { music.isPlaying || imminentEvent != nil }
+
     /// Set by the AppDelegate; called from the panel's gear button.
     @ObservationIgnored var openSettings: () -> Void = {}
 
@@ -25,10 +32,18 @@ final class AppModel {
 
     /// `interactive` false starts every service without macOS permission
     /// prompts; cards then show whatever access already exists.
-    func start(interactive: Bool = true) {
-        music.promptsAllowed = interactive
-        music.start()
-        agenda.start(requestAccess: interactive)
+    /// `demo` fills Music and Agenda with fixed sample data instead, for
+    /// screenshots and layout work; it touches neither Music nor EventKit.
+    /// `sparse` makes that sample data nearly empty.
+    func start(interactive: Bool = true, demo: Bool = false, sparse: Bool = false) {
+        if demo {
+            music.loadDemo(sparse: sparse)
+            agenda.loadDemo(sparse: sparse)
+        } else {
+            music.promptsAllowed = interactive
+            music.start()
+            agenda.start(requestAccess: interactive)
+        }
         weather.start()
         if preferences.showUsage { usage.start() }
     }

@@ -26,6 +26,11 @@ final class AgendaService {
 
     struct RGB: Sendable, Equatable {
         let r, g, b: Double
+        init(r: Double, g: Double, b: Double) {
+            self.r = r
+            self.g = g
+            self.b = b
+        }
         init(_ cg: CGColor?) {
             let c = cg.flatMap { NSColor(cgColor: $0)?.usingColorSpace(.sRGB) }
             r = Double(c?.redComponent ?? 0.6)
@@ -39,8 +44,42 @@ final class AgendaService {
     private(set) var events: [EventItem] = []
     private(set) var reminders: [ReminderItem] = []
 
+    /// Moves forward every 30 s, so countdowns and "Now" stay right while
+    /// the panel sits open or the notch shows a countdown.
+    private(set) var now = Date()
+
+    /// A timed event starting within 15 minutes, or begun in the last 5.
+    var imminent: EventItem? {
+        AgendaHighlight.imminent(events, now: now, start: { $0.start }, end: { $0.end }, isAllDay: { $0.isAllDay })
+    }
+
     private let store = EKEventStore()
     private var observer: NSObjectProtocol?
+    private var ticker: Task<Void, Never>?
+
+    private func startTicker() {
+        guard ticker == nil else { return }
+        ticker = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                guard let self, !Task.isCancelled else { return }
+                self.now = Date()
+                self.refresh()
+            }
+        }
+    }
+
+    /// `--demo`: fixed events and reminders, no EventKit.
+    private(set) var isDemo = false
+
+    func loadDemo(sparse: Bool = false) {
+        isDemo = true
+        eventAccess = .granted
+        reminderAccess = .granted
+        events = sparse ? DemoData.sparseEvents() : DemoData.events()
+        reminders = sparse ? [] : DemoData.reminders()
+        startTicker()
+    }
 
     /// `requestAccess` false reads the current access without showing a
     /// macOS prompt (used by `--snapshot`).
@@ -54,6 +93,7 @@ final class AgendaService {
         }
         if requestAccess { requestAccessIfNeeded() }
         refresh()
+        startTicker()
     }
 
     private static func access(_ status: EKAuthorizationStatus) -> Access {
@@ -84,8 +124,10 @@ final class AgendaService {
     }
 
     func refresh() {
+        guard !isDemo else { return }
         let calendar = Calendar.current
         let now = Date()
+        self.now = now
         let startOfToday = calendar.startOfDay(for: now)
         guard let endOfTomorrow = calendar.date(byAdding: .day, value: 2, to: startOfToday),
               let endOfToday = calendar.date(byAdding: .day, value: 1, to: startOfToday)
@@ -144,6 +186,10 @@ final class AgendaService {
     }
 
     func complete(_ item: ReminderItem) {
+        if isDemo {
+            reminders.removeAll { $0.id == item.id }
+            return
+        }
         guard let reminder = store.calendarItem(withIdentifier: item.id) as? EKReminder else { return }
         reminder.isCompleted = true
         do {

@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var settingsWindow: NSWindow?
     private var pinItem: NSMenuItem?
+    private var backdropWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         notch = NotchController(model: model)
@@ -15,7 +16,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setUpStatusItem()
         // A snapshot run is a second, short-lived instance: it must not ask
         // for Calendar, Reminders or Music access.
-        model.start(interactive: !CommandLine.arguments.contains("--snapshot"))
+        // `--no-prompts` gives a live panel the same guarantee, and `--demo`
+        // swaps Music and Agenda for sample data.
+        let args = CommandLine.arguments
+        model.start(interactive: !args.contains("--snapshot") && !args.contains("--no-prompts"),
+                    demo: args.contains("--demo"), sparse: args.contains("--sparse"))
 
         // Debug and screenshot aid: start expanded and pinned.
         if CommandLine.arguments.contains("--pinned") {
@@ -23,6 +28,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             notch?.expand()
         }
         if CommandLine.arguments.contains("--settings") { openSettings() }
+        // Debug aid for live captures: `--backdrop-window light|dark|busy|white`
+        // puts a known desktop under the panel, so real glass can be judged and
+        // measured against the same background every time.
+        if !args.contains("--snapshot"), let i = args.firstIndex(of: "--backdrop-window"), i + 1 < args.count {
+            showBackdropWindow(args[i + 1])
+        }
         // Verification aid: `--snapshot <path.png>` renders the open panel
         // offscreen once data has loaded, then quits. Needs no screen recording.
         if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLine.arguments.count {
@@ -39,10 +50,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let layout = NotchLayout()
         layout.notchSize = CGSize(width: 185, height: 32)  // MacBook Pro 14" notch
         layout.hasNotch = true
-        model.isExpanded = true
+        // `--collapsed` photographs the closed notch instead of the open panel.
+        model.isExpanded = !CommandLine.arguments.contains("--collapsed")
+        // An offscreen render has no real glass. `--backdrop light|dark|busy`
+        // draws a stand-in desktop and fakes the glass from it, which is
+        // enough to judge tint and contrast, not the real material.
+        var backdrop: NSImage?
+        if let i = CommandLine.arguments.firstIndex(of: "--backdrop"), i + 1 < CommandLine.arguments.count {
+            backdrop = DemoData.backdrop(CommandLine.arguments[i + 1], size: NotchLayout.windowSize)
+        }
         let view = NotchRootView(model: model, layout: layout)
-            .frame(width: NotchLayout.expandedSize.width, height: NotchLayout.expandedSize.height)
-            .background(Color(white: 0.85))
+            .frame(width: NotchLayout.windowSize.width, height: NotchLayout.windowSize.height)
+            .environment(\.fakeGlassBackdrop, backdrop)
+            .background {
+                if let backdrop { Image(nsImage: backdrop) } else { Color(white: 0.85) }
+            }
         let renderer = ImageRenderer(content: view)
         renderer.scale = 2
         if let image = renderer.nsImage,
@@ -50,6 +72,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
            let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
             try? png.write(to: url)
         }
+    }
+
+    private func showBackdropWindow(_ kind: String) {
+        guard let screen = notch?.screen else { return }
+        let height: CGFloat = 460
+        let frame = CGRect(x: screen.frame.minX, y: screen.frame.maxY - height, width: screen.frame.width, height: height)
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.level = .normal
+        window.ignoresMouseEvents = true
+        window.isReleasedWhenClosed = false
+        let image = NSImageView(frame: CGRect(origin: .zero, size: frame.size))
+        image.image = DemoData.backdrop(kind, size: frame.size)
+        image.imageScaling = .scaleAxesIndependently
+        window.contentView = image
+        window.setFrame(frame, display: true)
+        window.orderFrontRegardless()
+        backdropWindow = window
     }
 
     private func setUpStatusItem() {
@@ -120,6 +159,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 extension AppDelegate: NSWindowDelegate {
+    // The panel is held open for the live preview only while Settings is the
+    // window in use. A Settings window left open behind other windows used to
+    // keep the panel stuck open with nothing on screen to explain why.
+    func windowDidBecomeKey(_ notification: Notification) {
+        if (notification.object as? NSWindow) === settingsWindow {
+            notch?.beginPreview()
+        }
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        if (notification.object as? NSWindow) === settingsWindow {
+            notch?.endPreview()
+        }
+    }
+
     func windowWillClose(_ notification: Notification) {
         if (notification.object as? NSWindow) === settingsWindow {
             notch?.endPreview()

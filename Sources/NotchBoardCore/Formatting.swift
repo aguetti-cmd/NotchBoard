@@ -25,6 +25,26 @@ public enum TimeFormat {
     }
 }
 
+public enum RelativeTime {
+    /// "45s" is never shown: under a minute is "now". Then 5m, 1h, 1h 20m, 3h.
+    public static func compact(_ seconds: TimeInterval) -> String {
+        guard seconds.isFinite, seconds >= 60 else { return "now" }
+        let minutes = Int((seconds / 60).rounded(.down))
+        if minutes < 60 { return "\(minutes)m" }
+        let hours = minutes / 60
+        let rest = minutes % 60
+        // Past three hours the minutes are noise.
+        if rest == 0 || hours >= 3 { return "\(hours)h" }
+        return "\(hours)h \(rest)m"
+    }
+
+    /// "now", "in 5m", "in 1h 20m"
+    public static func until(_ seconds: TimeInterval) -> String {
+        let c = compact(seconds)
+        return c == "now" ? c : "in " + c
+    }
+}
+
 /// Where the notch is on a screen, or where a stand-in pill goes when the
 /// screen has none. All values are in global screen coordinates.
 public struct NotchGeometry: Sendable, Equatable {

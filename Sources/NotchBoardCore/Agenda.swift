@@ -34,6 +34,28 @@ public enum AgendaOrder {
     }
 }
 
+/// Picks the event worth flagging on the closed notch: a timed event that
+/// starts within `lead`, or started less than `grace` ago and is still on.
+public enum AgendaHighlight {
+    public static func imminent<T>(
+        _ items: [T],
+        now: Date,
+        lead: TimeInterval = 15 * 60,
+        grace: TimeInterval = 5 * 60,
+        start: (T) -> Date,
+        end: (T) -> Date,
+        isAllDay: (T) -> Bool
+    ) -> T? {
+        items
+            .filter { !isAllDay($0) && end($0) > now }
+            .filter {
+                let wait = start($0).timeIntervalSince(now)
+                return wait <= lead && wait > -grace
+            }
+            .min { start($0) < start($1) }
+    }
+}
+
 extension Sequence {
     /// Keeps the first element for each key, preserving order.
     public func uniqued<Key: Hashable>(by key: (Element) -> Key) -> [Element] {

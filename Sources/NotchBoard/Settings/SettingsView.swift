@@ -16,24 +16,14 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Liquid Glass", isOn: Bindable(model.preferences).glassEnabled)
-                Picker("Style", selection: Bindable(model.preferences).glassStyle) {
-                    ForEach(Preferences.GlassStyle.allCases) { Text($0.title).tag($0) }
+                Picker("Panel", selection: Bindable(model.preferences).panelMaterial) {
+                    ForEach(PanelMaterial.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                .disabled(!model.preferences.glassEnabled)
-                LabeledContent("Amount") {
-                    HStack(spacing: 8) {
-                        Text("Solid").font(.caption).foregroundStyle(.secondary)
-                        Slider(value: Bindable(model.preferences).glassAmount, in: 0...1)
-                        Text("Glass").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                .disabled(!model.preferences.glassEnabled)
             } header: {
                 Text("Appearance")
             } footer: {
-                Text("The panel stays open while Settings is open, so you can see changes live. The collapsed notch stays black.")
+                Text("Smoke frosts the desktop behind the panel and keeps it dark. Glass lets more of the desktop's colour through; the cards stay dark so text reads over any window. The closed notch is always black. The panel stays open while Settings is in front, so changes show live.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 
@@ -53,6 +43,12 @@ struct SettingsView: View {
                         Text([place.name, place.country].compactMap { $0 }.joined(separator: ", "))
                     }
                 }
+            }
+
+            Section("Agenda") {
+                Toggle("Show the next event on the notch", isOn: Bindable(model.preferences).showNextEvent)
+                Text("From 15 minutes before a timed event starts, the closed notch shows a countdown beside it.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
 
             Section("Claude usage") {
